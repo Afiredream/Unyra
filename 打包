@@ -13,4 +13,3 @@ cp package.json 软件
 cp LICENSE 软件
 chmod +x 运行
 7z a -t7z -mx=9 -m0=lzma2 -ms=on 资源/Unyra.Linux.7z 软件 数据 运行
-rm --recursive --force 软件 数据
