@@ -1,0 +1,6 @@
+#!/bin/env dash
+FILE="$(realpath "$0")"
+ROOT="$(dirname "$FILE")"
+DATA="$ROOT/数据"
+EXEC="$ROOT/软件"
+exec electron --user-data-dir="$DATA" "$EXEC" "$@"
