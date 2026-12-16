@@ -1,4 +1,4 @@
-name: 自动打包并发布
+name: 自动更新
 
 on:
   push:
