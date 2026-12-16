@@ -142,12 +142,8 @@ jobs:
           // 没有架构后缀时：按平台默认架构；Mac 看 .app 所在目录（mac-x64/mac-arm64）
           const defaultArch = () => {
             if (platform !== 'Mac') return 'amd64'
-            const apps = fs.readdirSync(dir, { recursive: true }).filter((n) => typeof n === 'string' && n.endsWith('.app'))
-            for (const a of apps) {
-              const top = a.split(path.sep)[0]
-              if (/arm64/.test(top)) return 'arm64'
-              if (/x64/.test(top)) return 'amd64'
-            }
+            const tops = fs.readdirSync(dir).filter((n) => fs.statSync(path.join(dir, n)).isDirectory())
+            if (tops.includes('mac-arm64')) return 'arm64'
             return 'amd64'
           }
           const splitExt = (name) => {
@@ -158,9 +154,23 @@ jobs:
           }
           const all = fs.readdirSync(dir).filter((n) => fs.statSync(path.join(dir, n)).isFile())
           const mains = all.filter((n) => !n.endsWith('.blockmap') && !/^latest(-[a-z]+)?\.yml$/.test(n) && n !== 'builder-debug.yml')
-          for (const name of mains) {
+          // electron-updater 默认会优先下载 arch 后缀的 zip（改名后不能带 -arm64 这种旧 arch 后缀），
+          // 所以 zip 的架构从原文件名里取（不带时按平台默认架构）
+          // electron-builder 的 zip 模板是 ${productName}-${version}-mac.zip（x64）/ …-arm64-mac.zip（arm64），
+          // 且 productName 含空格，所以这里用后缀而不是 toLowerCase
+          const zipArch = (name) => {
+            const m = name.match(/(?:^|[-.])(arm64|x64|ia32|armv7l)-mac\.zip$/)
+            return m ? normalizeArch(m[1]) : undefined
+          }
+          const renamed = new Map()
+          const archOf = (name) => zipArch(name) ?? fromName(name) ?? defaultArch()
+          const targetOf = (name) => {
             const { ext } = splitExt(name)
-            const target = `归一-${version}-${platform}-${fromName(name) ?? defaultArch()}.${ext}`
+            return `归一-${version}-${platform}-${archOf(name)}.${ext}`
+          }
+          for (const name of mains) {
+            const target = targetOf(name)
+            renamed.set(name, target)
             if (target === name) continue
             if (fs.existsSync(path.join(dir, target))) fs.unlinkSync(path.join(dir, target))
             fs.renameSync(path.join(dir, name), path.join(dir, target))
@@ -172,9 +182,7 @@ jobs:
           for (const y of all.filter((n) => /^latest(-[a-z]+)?\.yml$/.test(n))) {
             const yml = path.join(dir, y)
             let text = fs.readFileSync(yml, 'utf8')
-            for (const name of mains) {
-              const { ext } = splitExt(name)
-              const target = `归一-${version}-${platform}-${fromName(name) ?? defaultArch()}.${ext}`
+            for (const [name, target] of renamed) {
               if (target !== name) text = text.split(name).join(target)
             }
             fs.writeFileSync(yml, text)
@@ -187,8 +195,12 @@ jobs:
         with:
           name: release-${{ matrix.platform }}
           path: |
-            release/归一-*
-            release/latest*.yml
+            release/*
+            !release/win-unpacked
+            !release/linux-unpacked
+            !release/mac
+            !release/mac-*
+            !release/builder-debug.yml
           if-no-files-found: error
           retention-days: 2
 
