@@ -59,14 +59,17 @@ jobs:
     name: 构建 ${{ matrix.platform }}
     needs: resolve-tag
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
+      # 不让平台互相抢并发：三个平台各自排队，互不影响
+      max-parallel: 3
       matrix:
         include:
           - os: windows-latest
             platform: win
             release_script: release:win
-          - os: macos-latest
+          - os: macos-14
             platform: mac
             release_script: release:mac
           - os: ubuntu-latest
@@ -228,32 +231,25 @@ jobs:
               body = generated.data.body
             }
 
-            let release
+            // 先删掉同 tag 的旧 Release，再重新创建并上传：
+            // 旧资产（旧名字的安装包、残留的调试文件）随 Release 一起消失，不会新旧混在一起
             try {
               const existing = await github.rest.repos.getReleaseByTag({ owner, repo, tag })
-              release = (await github.rest.repos.updateRelease({
-                owner,
-                repo,
-                release_id: existing.data.id,
-                name: `归一 Unyra ${tag}`,
-                body,
-                draft: false,
-                prerelease,
-                make_latest: prerelease ? 'false' : 'true',
-              })).data
+              core.info(`删除旧 Release ${tag}（id=${existing.data.id}）`)
+              await github.rest.repos.deleteRelease({ owner, repo, release_id: existing.data.id })
             } catch (error) {
               if (error.status !== 404) throw error
-              release = (await github.rest.repos.createRelease({
-                owner,
-                repo,
-                tag_name: tag,
-                name: `归一 Unyra ${tag}`,
-                body,
-                draft: false,
-                prerelease,
-                make_latest: prerelease ? 'false' : 'true',
-              })).data
             }
+            const release = (await github.rest.repos.createRelease({
+              owner,
+              repo,
+              tag_name: tag,
+              name: `归一 Unyra ${tag}`,
+              body,
+              draft: false,
+              prerelease,
+              make_latest: prerelease ? 'false' : 'true',
+            })).data
 
             // Release 只保留 GitHub 默认的源码包（自动生成，不算上传的资产）和软件包：
             // 统一命名 归一-版本-平台-架构.后缀 的安装包、.blockmap，以及自动更新必需的 latest*.yml。
