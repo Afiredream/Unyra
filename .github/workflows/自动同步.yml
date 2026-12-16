@@ -10,22 +10,80 @@ on:
 
 jobs:
   sync:
-    name: 同步分支 ${{ matrix.branch }}
+    name: 同步
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        branch: [主线, 定制]
     steps:
-      - name: 检出分支
+      - name: 检出定制分支
         uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.branch }}
+          ref: 定制
           fetch-depth: 0
-      - name: 同步上游
-        uses: aormsby/Fork-Sync-With-Upstream-action@v3.4.1
-        with:
-          upstream_sync_repo: maplexrain/unyra
-          upstream_sync_branch: main
-          target_sync_branch: ${{ matrix.branch }}
-          target_repo_token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-tags: true
+          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: true
+
+      - name: 同步上游 main 与更新的标签
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          UPSTREAM_REPO="maplexrain/unyra"
+          SELF_REPO="${{ github.repository }}"
+          UPSTREAM_BRANCH="main"
+          # 分支：把 upstream/main 合并进 主线 和 定制（--no-edit 避免卡在编辑器）
+          git fetch --force https://github.com/${UPSTREAM_REPO}.git ${UPSTREAM_BRANCH}:refs/remotes/upstream/${UPSTREAM_BRANCH}
+          for target in 主线 定制; do
+            git checkout "$target"
+            git fetch origin "$target"
+            git reset --hard "origin/$target"
+            if git merge-base --is-ancestor "upstream/${UPSTREAM_BRANCH}" HEAD; then
+              echo "$target 已包含上游 main，无需同步"
+            else
+              git merge --no-edit "upstream/${UPSTREAM_BRANCH}"
+              git push origin "$target"
+            fi
+          done
+
+          # 标签：只同步比当前最新版本号更大的上游标签（已有相同版本名的不动，
+          # 所以本地自建的 v0.9.0-1 / v0.9.0-2 不会被上游同名标签覆盖）
+          git fetch --force --tags origin
+          mapfile -t UPSTREAM_TAGS < <(git ls-remote --tags --refs https://github.com/${UPSTREAM_REPO}.git | awk '{print $2}' | sed 's#^refs/tags/##' | grep -E '^v[0-9]' | sort -V)
+          mapfile -t LOCAL_TAGS < <(git tag --list 'v[0-9]*' | sort -V)
+          LATEST_LOCAL=""
+          if [ "${#LOCAL_TAGS[@]}" -gt 0 ]; then
+            LATEST_LOCAL="${LOCAL_TAGS[${#LOCAL_TAGS[@]}-1]}"
+          fi
+          echo "本地最新标签：${LATEST_LOCAL:-无}"
+          NEW_TAGS=()
+          for tag in "${UPSTREAM_TAGS[@]}"; do
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              continue
+            fi
+            if [ -n "$LATEST_LOCAL" ] && [ "$(printf '%s\n%s\n' "$LATEST_LOCAL" "$tag" | sort -V | tail -n1)" != "$tag" ]; then
+              continue
+            fi
+            NEW_TAGS+=("$tag")
+          done
+          if [ "${#NEW_TAGS[@]}" -eq 0 ]; then
+            echo "没有需要同步的新标签"
+            exit 0
+          fi
+          echo "将同步标签：${NEW_TAGS[*]}"
+          for tag in "${NEW_TAGS[@]}"; do
+            tag_commit=$(git ls-remote https://github.com/${UPSTREAM_REPO}.git "refs/tags/$tag^{}" | awk '{print $1}')
+            if [ -z "$tag_commit" ]; then
+              tag_commit=$(git ls-remote https://github.com/${UPSTREAM_REPO}.git "refs/tags/$tag" | awk '{print $1}')
+            fi
+            # 上游标签对应的提交本仓库必须有：再拉一次上游 main 的提交确保存在
+            if ! git cat-file -e "${tag_commit}^{commit}" 2>/dev/null; then
+              echo "标签 $tag 的提交 ${tag_commit} 不在本仓库，尝试从上游拉取"
+              git fetch --force https://github.com/${UPSTREAM_REPO}.git "refs/tags/$tag:refs/tags/$tag" 2>/dev/null || true
+            fi
+            if git cat-file -e "${tag_commit}^{commit}" 2>/dev/null; then
+              git tag -f "$tag" "$tag_commit"
+              git push origin "refs/tags/$tag"
+              echo "已同步标签 $tag -> ${tag_commit:0:8}"
+            else
+              echo "跳过标签 $tag：提交 ${tag_commit:0:8} 获取失败"
+            fi
+          done
