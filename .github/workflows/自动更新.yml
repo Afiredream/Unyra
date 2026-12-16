@@ -14,8 +14,50 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: 构建发布${{ matrix.platform }}
+  resolve-tag:
+    name: 选择发布标签
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+    steps:
+      - name: 检出标签
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 确定标签并校验版本
+        id: tag
+        shell: bash
+        run: |
+          git fetch --force origin 'refs/tags/v*:refs/tags/v*'
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="$(git tag --list 'v*' --sort=-version:refname | sed -n '1p')"
+          else
+            tag="$GITHUB_REF_NAME"
+          fi
+          if [[ -z "$tag" ]]; then
+            echo "当前仓库没有可用的 v* 标签。" >&2
+            exit 1
+          fi
+
+          git checkout --detach "refs/tags/${tag}"
+          package_version="$(node -p "require('./package.json').version")"
+          tag_version="${tag%%-*}"
+          package_version_base="${package_version%%-*}"
+          if [[ "$tag_version" != "v${package_version_base}" ]]; then
+            echo "标签 ${tag} 的基础版本 ${tag_version} 与 package.json 基础版本 v${package_version_base} 不一致。" >&2
+            exit 1
+          fi
+
+          prerelease=false
+          if [[ "$package_version" == *-* ]]; then prerelease=true; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: 构建 ${{ matrix.platform }}
+    needs: resolve-tag
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -29,42 +71,11 @@ jobs:
           - os: ubuntu-latest
             platform: linux
     steps:
-      - name: 检出全部标签
+      - name: 检出发布标签
         uses: actions/checkout@v4
         with:
+          ref: ${{ needs.resolve-tag.outputs.tag }}
           fetch-depth: 0
-
-      - name: 选择发布标签
-        id: tag
-        shell: bash
-        run: |
-          git fetch --force origin 'refs/tags/v*:refs/tags/v*'
-          echo "当前仓库可用的版本标签："
-          git tag --list 'v*' --sort=-version:refname | sed -n '1,10p'
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            tag="$(git tag --list 'v*' --sort=-version:refname | sed -n '1p')"
-          else
-            tag="$GITHUB_REF_NAME"
-          fi
-          if [[ -z "$tag" ]]; then
-            echo "触发工作流的 GitHub 仓库没有可用的 v* 标签。本机标签不会自动出现在 Actions 中，请先将标签推送到该仓库。" >&2
-            exit 1
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-      - name: 切换标签分支
-        env:
-          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
-        shell: bash
-        run: |
-          git checkout --detach "refs/tags/${RELEASE_TAG}"
-          package_version="$(node -p "require('./package.json').version")"
-          tag_version="${RELEASE_TAG%%-*}"
-          package_version_base="${package_version%%-*}"
-          if [[ "$tag_version" != "v${package_version_base}" ]]; then
-            echo "标签 ${RELEASE_TAG} 的基础版本 ${tag_version} 与 package.json 基础版本 v${package_version_base} 不一致。" >&2
-            exit 1
-          fi
 
       - name: 配置系统环境
         uses: actions/setup-node@v4
@@ -84,8 +95,117 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libfuse2 rpm
 
-      - name: 构建发布版本
+      - name: 构建应用
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          MOJI_RELEASE: '1'
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run release:publish -- --${{ matrix.platform }}
+        run: |
+          npm run build
+          npx electron-builder --${{ matrix.platform }} --publish never
+
+      - name: 暂存平台构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    name: 创建 Release 并上传产物
+    needs: [resolve-tag, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出发布标签
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-tag.outputs.tag }}
+
+      - name: 汇总平台构建产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+
+      - name: 创建 Release 并上传文件
+        uses: actions/github-script@v7
+        env:
+          RELEASE_TAG: ${{ needs.resolve-tag.outputs.tag }}
+          RELEASE_PRERELEASE: ${{ needs.resolve-tag.outputs.prerelease }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const fs = require('fs')
+            const path = require('path')
+            const { owner, repo } = context.repo
+            const tag = process.env.RELEASE_TAG
+            const prerelease = process.env.RELEASE_PRERELEASE === 'true'
+            const notesFile = path.join('release-notes', `${tag}.md`)
+            let body
+            if (fs.existsSync(notesFile)) {
+              body = fs.readFileSync(notesFile, 'utf8')
+            } else {
+              const generated = await github.rest.repos.generateReleaseNotes({ owner, repo, tag_name: tag })
+              body = generated.data.body
+            }
+
+            let release
+            try {
+              const existing = await github.rest.repos.getReleaseByTag({ owner, repo, tag })
+              release = (await github.rest.repos.updateRelease({
+                owner,
+                repo,
+                release_id: existing.data.id,
+                name: `归一 Unyra ${tag}`,
+                body,
+                draft: false,
+                prerelease,
+                make_latest: prerelease ? 'false' : 'true',
+              })).data
+            } catch (error) {
+              if (error.status !== 404) throw error
+              release = (await github.rest.repos.createRelease({
+                owner,
+                repo,
+                tag_name: tag,
+                name: `归一 Unyra ${tag}`,
+                body,
+                draft: false,
+                prerelease,
+                make_latest: prerelease ? 'false' : 'true',
+              })).data
+            }
+
+            const releaseDir = path.resolve('release')
+            const files = fs.readdirSync(releaseDir)
+              .map((name) => path.join(releaseDir, name))
+              .filter((file) => fs.statSync(file).isFile())
+            if (files.length === 0) throw new Error('没有找到可上传的构建产物。')
+
+            const existingAssets = await github.paginate(github.rest.repos.listReleaseAssets, {
+              owner,
+              repo,
+              release_id: release.id,
+              per_page: 100,
+            })
+            for (const file of files) {
+              const name = path.basename(file)
+              const previous = existingAssets.find((asset) => asset.name === name)
+              if (previous) {
+                await github.rest.repos.deleteReleaseAsset({ owner, repo, asset_id: previous.id })
+              }
+              const data = fs.readFileSync(file)
+              await github.rest.repos.uploadReleaseAsset({
+                owner,
+                repo,
+                release_id: release.id,
+                name,
+                data,
+                headers: {
+                  'content-type': 'application/octet-stream',
+                  'content-length': data.length,
+                },
+              })
+              core.info(`已上传 ${name} (${data.length} bytes)`)
+            }
