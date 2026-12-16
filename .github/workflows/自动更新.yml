@@ -10,16 +10,27 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: 发布版本 ${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   release:
-    name: 构建并发布 Windows 安装包
-    runs-on: windows-latest
+    name: 构建发布${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+          - os: macos-latest
+            platform: mac
+          - os: ubuntu-latest
+            platform: linux
     steps:
-      - name: 检出仓库与全部标签
-        uses: actions/checkout@v7
+      - name: 检出全部标签
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
@@ -33,12 +44,12 @@ jobs:
             tag="$GITHUB_REF_NAME"
           fi
           if [[ -z "$tag" ]]; then
-            echo "仓库中没有可发布的 tag。" >&2
+            echo "仓库没有可发布标签" >&2
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-      - name: 切换到标签对应的源码
+      - name: 切换标签分支
         env:
           RELEASE_TAG: ${{ steps.tag.outputs.tag }}
         shell: bash
@@ -50,19 +61,26 @@ jobs:
             exit 1
           fi
 
-      - name: 配置 Node.js
-        uses: actions/setup-node@v7
+      - name: 配置系统环境
+        uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
 
-      - name: 安装依赖
+      - name: 安装环境依赖
         run: npm ci
 
-      - name: 下载 Electron 运行时
+      - name: 下载运行依赖
         run: node node_modules/electron/install.js
 
-      - name: 构建并发布 Release
+      - name: 配置额外依赖
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfuse2 rpm
+
+      - name: 构建发布版本
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-        run: npm run release:publish
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run release:publish -- --${{ matrix.platform }}
