@@ -65,10 +65,13 @@ jobs:
         include:
           - os: windows-latest
             platform: win
+            release_script: release:win
           - os: macos-latest
             platform: mac
+            release_script: release:mac
           - os: ubuntu-latest
             platform: linux
+            release_script: release:linux
     steps:
       - name: 检出发布标签
         uses: actions/checkout@v4
@@ -94,7 +97,9 @@ jobs:
           pnpm install --node-linker=hoisted --allow-build=esbuild --allow-build=core-js --allow-build=electron-winstaller --allow-build=es5-ext --frozen-lockfile
 
       - name: 下载运行依赖
-        run: node node_modules/electron/install.js
+        run: |
+          node --preserve-symlinks-main node_modules/electron/install.js
+          test -f node_modules/electron/dist/version || { echo "Electron 二进制未安装到 electron-builder 配置路径 node_modules/electron/dist。" >&2; exit 1; }
 
       - name: 配置额外依赖
         if: matrix.platform == 'linux'
@@ -106,9 +111,7 @@ jobs:
         env:
           MOJI_RELEASE: '1'
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: |
-          pnpm run build
-          pnpm exec electron-builder --${{ matrix.platform }} --publish never
+        run: pnpm run ${{ matrix.release_script }}
 
       - name: 暂存平台构建产物
         uses: actions/upload-artifact@v4
