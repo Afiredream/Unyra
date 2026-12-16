@@ -61,7 +61,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      max-parallel: 3
       matrix:
         include:
           - os: windows-latest
@@ -92,7 +91,7 @@ jobs:
       - name: 导入并安装依赖
         run: |
           pnpm import
-          pnpm install --allow-build=esbuild --frozen-lockfile
+          pnpm install --allow-build=esbuild --allow-build=core-js --allow-build=electron-winstaller --allow-build=es5-ext --frozen-lockfile
 
       - name: 下载运行依赖
         run: node node_modules/electron/install.js
