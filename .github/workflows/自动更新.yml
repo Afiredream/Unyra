@@ -112,11 +112,80 @@ jobs:
           npm run build
           npx electron-builder --${{ matrix.platform }} --publish never
 
+      - name: 统一命名（归一-版本-平台-架构.后缀）
+        shell: bash
+        run: |
+          node - <<'NODE'
+          const fs = require('fs')
+          const path = require('path')
+          const dir = path.resolve('release')
+          const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version
+          // 平台：Win / Mac / Linux；架构：amd64 / arm64 / intel32 / arm32
+          const osName = process.env.RUNNER_OS
+          const platform = osName === 'Windows' ? 'Win' : osName === 'macOS' ? 'Mac' : 'Linux'
+          const normalizeArch = (a) => {
+            const k = String(a).toLowerCase()
+            if (k === 'x64' || k === 'x86_64' || k === 'amd64') return 'amd64'
+            if (k === 'arm64' || k === 'aarch64') return 'arm64'
+            if (k === 'ia32' || k === 'x86' || k === 'i386' || k === 'i686') return 'intel32'
+            if (k === 'armv7l' || k === 'armhf' || k === 'arm' || k === 'arm32') return 'arm32'
+            throw new Error('无法识别的架构：' + a)
+          }
+          // 产物名里能直接读到的架构（electron-builder 会把 x64 写成 x86_64 或去掉）
+          const fromName = (name) => {
+            const m = name.match(/[.\-_](x64|x86_64|amd64|arm64|aarch64|ia32|i386|i686|x86|armv7l|armhf)(?=[.\-_]|$)/i)
+            return m ? normalizeArch(m[1]) : undefined
+          }
+          // 没有架构后缀时：按平台默认架构；Mac 看 .app 所在目录（mac-x64/mac-arm64）
+          const defaultArch = () => {
+            if (platform !== 'Mac') return 'amd64'
+            const apps = fs.readdirSync(dir, { recursive: true }).filter((n) => typeof n === 'string' && n.endsWith('.app'))
+            for (const a of apps) {
+              const top = a.split(path.sep)[0]
+              if (/arm64/.test(top)) return 'arm64'
+              if (/x64/.test(top)) return 'amd64'
+            }
+            return 'amd64'
+          }
+          const splitExt = (name) => {
+            const m = /^(.*?)\.(tar\.xz|tar\.gz|tar\.bz2)$/.exec(name)
+            if (m) return { stem: m[1], ext: m[2] }
+            const i = name.lastIndexOf('.')
+            return i > 0 ? { stem: name.slice(0, i), ext: name.slice(i + 1) } : { stem: name, ext: '' }
+          }
+          const all = fs.readdirSync(dir).filter((n) => fs.statSync(path.join(dir, n)).isFile())
+          const mains = all.filter((n) => !n.endsWith('.blockmap') && !/^latest(-[a-z]+)?\.yml$/.test(n) && n !== 'builder-debug.yml')
+          for (const name of mains) {
+            const { ext } = splitExt(name)
+            const target = `归一-${version}-${platform}-${fromName(name) ?? defaultArch()}.${ext}`
+            if (target === name) continue
+            if (fs.existsSync(path.join(dir, target))) fs.unlinkSync(path.join(dir, target))
+            fs.renameSync(path.join(dir, name), path.join(dir, target))
+            const bm = path.join(dir, name + '.blockmap')
+            if (fs.existsSync(bm)) fs.renameSync(bm, path.join(dir, target + '.blockmap'))
+            console.log(`${name} -> ${target}`)
+          }
+          // latest*.yml 里登记的是旧文件名，改成统一命名后的名字（path / url / files[].url）
+          for (const y of all.filter((n) => /^latest(-[a-z]+)?\.yml$/.test(n))) {
+            const yml = path.join(dir, y)
+            let text = fs.readFileSync(yml, 'utf8')
+            for (const name of mains) {
+              const { ext } = splitExt(name)
+              const target = `归一-${version}-${platform}-${fromName(name) ?? defaultArch()}.${ext}`
+              if (target !== name) text = text.split(name).join(target)
+            }
+            fs.writeFileSync(yml, text)
+            console.log(`${y} 已同步文件名`)
+          }
+          NODE
+
       - name: 暂存平台构建产物
         uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.platform }}
-          path: release/*
+          path: |
+            release/归一-*
+            release/latest*.yml
           if-no-files-found: error
           retention-days: 2
 
@@ -186,10 +255,16 @@ jobs:
               })).data
             }
 
+            // Release 只保留 GitHub 默认的源码包（自动生成，不算上传的资产）和软件包：
+            // 统一命名 归一-版本-平台-架构.后缀 的安装包、.blockmap，以及自动更新必需的 latest*.yml。
+            // builder-debug.yml 等调试产物不上传。
             const releaseDir = path.resolve('release')
+            const keep = (name) =>
+              /^归一-.+-(Win|Mac|Linux)-(amd64|arm64|intel32|arm32)\.[^.]+(\.blockmap)?$/.test(name) ||
+              /^latest(-[a-z]+)?\.yml$/.test(name)
             const files = fs.readdirSync(releaseDir)
               .map((name) => path.join(releaseDir, name))
-              .filter((file) => fs.statSync(file).isFile())
+              .filter((file) => fs.statSync(file).isFile() && keep(path.basename(file)))
             if (files.length === 0) throw new Error('没有找到可上传的构建产物。')
 
             const existingAssets = await github.paginate(github.rest.repos.listReleaseAssets, {
