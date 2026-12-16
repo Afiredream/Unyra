@@ -1,9 +1,10 @@
 name: 自动同步
+permissions:
+  contents: write
 on:
   workflow_dispatch:
   schedule:
     - cron: '17 2 * * *'
-
 jobs:
   sync:
     name: 同步分支 ${{ matrix.branch }}
@@ -13,7 +14,13 @@ jobs:
       matrix:
         branch: [主线, 定制]
     steps:
-      - name: 同步分支
+      - name: 检出分支
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.branch }}
+          fetch-depth: 0
+
+      - name: 合并分支
         uses: aormsby/Fork-Sync-With-Upstream-action@v4
         with:
           upstream_repository: maplexrain/unyra
