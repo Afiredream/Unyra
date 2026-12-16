@@ -19,9 +19,8 @@ jobs:
         with:
           ref: ${{ matrix.branch }}
           fetch-depth: 0
-
-      - name: 合并分支
-        uses: aormsby/Fork-Sync-With-Upstream-action@v4
+      - name: 同步上游
+        uses: aormsby/Fork-Sync-With-Upstream-action@v3.4.1
         with:
           upstream_repository: maplexrain/unyra
           upstream_branch: main
