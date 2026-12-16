@@ -1,0 +1,68 @@
+name: 自动打包并发布
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: 构建并发布 Windows 安装包
+    runs-on: windows-latest
+    steps:
+      - name: 检出仓库与全部标签
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 选择发布标签
+        id: tag
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="$(git tag --sort=-version:refname | head -n 1)"
+          else
+            tag="$GITHUB_REF_NAME"
+          fi
+          if [[ -z "$tag" ]]; then
+            echo "仓库中没有可发布的 tag。" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: 切换到标签对应的源码
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+        shell: bash
+        run: |
+          git checkout --detach "refs/tags/${RELEASE_TAG}"
+          package_version="$(node -p "require('./package.json').version")"
+          if [[ "$RELEASE_TAG" != "v${package_version}" ]]; then
+            echo "标签 ${RELEASE_TAG} 与 package.json 版本 v${package_version} 不一致。" >&2
+            exit 1
+          fi
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 下载 Electron 运行时
+        run: node node_modules/electron/install.js
+
+      - name: 构建并发布 Release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: npm run release:publish

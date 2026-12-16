@@ -1,0 +1,22 @@
+name: 同步上游
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * *'
+
+jobs:
+  sync:
+    name: 同步分支 ${{ matrix.branch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [主线, 定制]
+    steps:
+      - name: 同步分支
+        uses: aormsby/Fork-Sync-With-Upstream-action@v4
+        with:
+          upstream_repository: maplexrain/unyra
+          upstream_branch: main
+          target_branch: ${{ matrix.branch }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
