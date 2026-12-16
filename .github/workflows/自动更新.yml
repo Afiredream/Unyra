@@ -139,6 +139,12 @@ jobs:
             const m = name.match(/[.\-_](x64|x86_64|amd64|arm64|aarch64|ia32|i386|i686|x86|armv7l|armhf)(?=[.\-_]|$)/i)
             return m ? normalizeArch(m[1]) : undefined
           }
+          // 「…-mac.zip」（x64）/「…-arm64-mac.zip」（arm64）这种 zip 名字里没有 x64，得按约定区分
+          const zipArchOf = (name) => {
+            if (name.endsWith('-arm64-mac.zip')) return 'arm64'
+            if (name.endsWith('-mac.zip')) return 'amd64'
+            return undefined
+          }
           // 没有架构后缀时：按平台默认架构；Mac 看 .app 所在目录（mac-x64/mac-arm64）
           const defaultArch = () => {
             if (platform !== 'Mac') return 'amd64'
@@ -163,7 +169,7 @@ jobs:
             return m ? normalizeArch(m[1]) : undefined
           }
           const renamed = new Map()
-          const archOf = (name) => zipArch(name) ?? fromName(name) ?? defaultArch()
+          const archOf = (name) => zipArch(name) ?? zipArchOf(name) ?? fromName(name) ?? defaultArch()
           const targetOf = (name) => {
             const { ext } = splitExt(name)
             return `归一-${version}-${platform}-${archOf(name)}.${ext}`
