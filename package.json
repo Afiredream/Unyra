@@ -46,7 +46,6 @@
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.3",
     "@codemirror/commands": "^6.11.1",
-    "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/lang-markdown": "^6.5.2",
     "@codemirror/language": "^6.12.4",
     "@codemirror/language-data": "^6.5.2",
@@ -93,6 +92,7 @@
     "yjs": "^13.6.33"
   },
   "devDependencies": {
+    "@codemirror/lang-javascript": "^6.2.5",
     "@types/katex": "^0.16.8",
     "@types/node": "^26.6.3",
     "@types/react": "^19.3.0",
