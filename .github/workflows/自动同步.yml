@@ -22,7 +22,7 @@ jobs:
       - name: 同步上游
         uses: aormsby/Fork-Sync-With-Upstream-action@v3.4.1
         with:
-          upstream_repository: maplexrain/unyra
-          upstream_branch: main
-          target_branch: ${{ matrix.branch }}
-          github_token: ${{ secrets.GITHUB_TOKEN }}
+          upstream_sync_repo: maplexrain/unyra
+          upstream_sync_branch: main
+          target_sync_branch: ${{ matrix.branch }}
+          target_repo_token: ${{ secrets.GITHUB_TOKEN }}
