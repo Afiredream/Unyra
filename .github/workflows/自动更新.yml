@@ -69,7 +69,7 @@ jobs:
           - os: windows-latest
             platform: win
             release_script: release:win
-          - os: macos-14
+          - os: macos-latest
             platform: mac
             release_script: release:mac
           - os: ubuntu-latest
