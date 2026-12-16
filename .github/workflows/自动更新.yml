@@ -79,35 +79,38 @@ jobs:
           ref: ${{ needs.resolve-tag.outputs.tag }}
           fetch-depth: 0
 
-      - name: 配置系统环境
+      - name: 配置 pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 12.7.0
+          version: 9
 
       - name: 配置 Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
-          cache-dependency-path: package-lock.json
 
       - name: 导入并安装依赖
+        shell: bash
         run: |
           pnpm import
           pnpm install --node-linker=hoisted --allow-build=esbuild --allow-build=core-js --allow-build=electron-winstaller --allow-build=es5-ext --frozen-lockfile
 
       - name: 下载运行依赖
+        shell: bash
         run: |
           node --preserve-symlinks-main node_modules/electron/install.js
-          test -f node_modules/electron/dist/version || { echo "Electron 二进制未安装到 electron-builder 配置路径 node_modules/electron/dist。" >&2; exit 1; }
+          test -f node_modules/electron/dist/version || { echo "Electron 二进制未安装到 node_modules/electron/dist。" >&2; exit 1; }
 
       - name: 配置额外依赖
         if: matrix.platform == 'linux'
+        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y libfuse2 rpm
 
       - name: 构建应用
+        shell: bash
         env:
           MOJI_RELEASE: '1'
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
