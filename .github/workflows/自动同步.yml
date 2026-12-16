@@ -46,17 +46,24 @@ jobs:
 
           # 标签：只同步比当前最新版本号更大的上游标签（已有相同版本名的不动，
           # 所以本地自建的 v0.9.0-1 / v0.9.0-2 不会被上游同名标签覆盖）
+          # 注意：checkout 时会把 refs/tags 一起拉到本地，所以本地已有的标签不一定是本仓库的
+          # 以远端 origin 上的标签为「当前最新标签」的权威来源
           git fetch --force --tags origin
           mapfile -t UPSTREAM_TAGS < <(git ls-remote --tags --refs https://github.com/${UPSTREAM_REPO}.git | awk '{print $2}' | sed 's#^refs/tags/##' | grep -E '^v[0-9]' | sort -V)
+          mapfile -t REMOTE_TAG_REFS < <(git ls-remote --tags --refs origin | awk '{print $2}' | sed 's#^refs/tags/##' | grep -E '^v[0-9]' | sort -V)
           mapfile -t LOCAL_TAGS < <(git tag --list 'v[0-9]*' | sort -V)
+          # 本仓库当前最新标签：优先看 origin 上的标签，没有再看本地
           LATEST_LOCAL=""
-          if [ "${#LOCAL_TAGS[@]}" -gt 0 ]; then
+          if [ "${#REMOTE_TAG_REFS[@]}" -gt 0 ]; then
+            LATEST_LOCAL="${REMOTE_TAG_REFS[${#REMOTE_TAG_REFS[@]}-1]}"
+          elif [ "${#LOCAL_TAGS[@]}" -gt 0 ]; then
             LATEST_LOCAL="${LOCAL_TAGS[${#LOCAL_TAGS[@]}-1]}"
           fi
-          echo "本地最新标签：${LATEST_LOCAL:-无}"
+          echo "当前最新标签：${LATEST_LOCAL:-无}"
           NEW_TAGS=()
           for tag in "${UPSTREAM_TAGS[@]}"; do
-            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            # 本仓库远端已有同名标签则跳过（保护本地自建的 v0.9.0-1 / v0.9.0-2 不被覆盖）
+            if printf '%s\n' "${REMOTE_TAG_REFS[@]}" | grep -qxF "$tag"; then
               continue
             fi
             if [ -n "$LATEST_LOCAL" ] && [ "$(printf '%s\n%s\n' "$LATEST_LOCAL" "$tag" | sort -V | tail -n1)" != "$tag" ]; then
