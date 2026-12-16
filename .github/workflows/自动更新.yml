@@ -38,13 +38,16 @@ jobs:
         id: tag
         shell: bash
         run: |
+          git fetch --force origin 'refs/tags/v*:refs/tags/v*'
+          echo "当前仓库可用的版本标签："
+          git tag --list 'v*' --sort=-version:refname | sed -n '1,10p'
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            tag="$(git tag --sort=-version:refname | head -n 1)"
+            tag="$(git tag --list 'v*' --sort=-version:refname | sed -n '1p')"
           else
             tag="$GITHUB_REF_NAME"
           fi
           if [[ -z "$tag" ]]; then
-            echo "仓库没有可发布标签" >&2
+            echo "触发工作流的 GitHub 仓库没有可用的 v* 标签。本机标签不会自动出现在 Actions 中，请先将标签推送到该仓库。" >&2
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
