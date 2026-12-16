@@ -115,7 +115,7 @@ jobs:
           npm run build
           npx electron-builder --${{ matrix.platform }} --publish never
 
-      - name: 统一命名（归一-版本-平台-架构.后缀）
+      - name: 统一命名（Unyra-版本-平台-架构.后缀）
         shell: bash
         run: |
           node - <<'NODE'
@@ -123,7 +123,7 @@ jobs:
           const path = require('path')
           const dir = path.resolve('release')
           const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version
-          // 平台：Win / Mac / Linux；架构：amd64 / arm64 / intel32 / arm32
+          // 平台：Win / Mac / Linux；架构：amd64 / arm64 / intel32 / arm32；产品名用英文 Unyra
           const osName = process.env.RUNNER_OS
           const platform = osName === 'Windows' ? 'Win' : osName === 'macOS' ? 'Mac' : 'Linux'
           const normalizeArch = (a) => {
@@ -139,6 +139,7 @@ jobs:
             const m = name.match(/[.\-_](x64|x86_64|amd64|arm64|aarch64|ia32|i386|i686|x86|armv7l|armhf)(?=[.\-_]|$)/i)
             return m ? normalizeArch(m[1]) : undefined
           }
+          // 产物名统一用英文 Unyra 前缀（归一 Unyra-… 的「归一 」去掉），与文件名约定 归一-版本-平台-架构 冲突时以英文为准
           // 「…-mac.zip」（x64）/「…-arm64-mac.zip」（arm64）这种 zip 名字里没有 x64，得按约定区分
           const zipArchOf = (name) => {
             if (name.endsWith('-arm64-mac.zip')) return 'arm64'
@@ -172,7 +173,7 @@ jobs:
           const archOf = (name) => zipArch(name) ?? zipArchOf(name) ?? fromName(name) ?? defaultArch()
           const targetOf = (name) => {
             const { ext } = splitExt(name)
-            return `归一-${version}-${platform}-${archOf(name)}.${ext}`
+            return `Unyra-${version}-${platform}-${archOf(name)}.${ext}`
           }
           for (const name of mains) {
             const target = targetOf(name)
@@ -184,7 +185,7 @@ jobs:
             if (fs.existsSync(bm)) fs.renameSync(bm, path.join(dir, target + '.blockmap'))
             console.log(`${name} -> ${target}`)
           }
-          // latest*.yml 里登记的是旧文件名，改成统一命名后的名字（path / url / files[].url）
+          // latest*.yml 登记的是构建时的旧文件名，改成统一命名后的名字，保证自动更新客户端能找到包
           for (const y of all.filter((n) => /^latest(-[a-z]+)?\.yml$/.test(n))) {
             const yml = path.join(dir, y)
             let text = fs.readFileSync(yml, 'utf8')
@@ -269,12 +270,12 @@ jobs:
               make_latest: prerelease ? 'false' : 'true',
             })).data
 
-            // Release 只保留 GitHub 默认的源码包（自动生成，不算上传的资产）和软件包：
-            // 统一命名 归一-版本-平台-架构.后缀 的安装包、.blockmap，以及自动更新必需的 latest*.yml。
-            // builder-debug.yml 等调试产物不上传。
+            // Release 只保留 GitHub 默认的源码包（自动生成，不算上传的资产）与软件包：
+            // 统一命名 Unyra-版本-平台-架构.后缀 的安装包 / dmg / AppImage / zip，
+            // 对应的 .blockmap，以及自动更新必需的 latest*.yml；builder-debug.yml 等调试产物不上传。
             const releaseDir = path.resolve('release')
             const keep = (name) =>
-              /^归一-.+-(Win|Mac|Linux)-(amd64|arm64|intel32|arm32)\.[^.]+(\.blockmap)?$/.test(name) ||
+              /^Unyra-.+-(Win|Mac|Linux)-(amd64|arm64|intel32|arm32)\.[^.]+(\.blockmap)?$/.test(name) ||
               /^latest(-[a-z]+)?\.yml$/.test(name)
             const files = fs.readdirSync(releaseDir)
               .map((name) => path.join(releaseDir, name))
